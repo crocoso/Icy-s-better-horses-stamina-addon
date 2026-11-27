@@ -1,0 +1,1 @@
+# Icy-s-better-horses-stamina-addon
