@@ -41,11 +41,12 @@ import java.util.List;
 @Mixin(AbstractHorseEntity.class)
 public abstract class AbstractHorseEntityMixin extends AnimalEntity implements HorseEnduranceData {
 
+    @Unique private static final Identifier BASE_SPEED_MOD_ID = Identifier.of("icys-endurance", "base_speed_boost");
     @Unique private static final Identifier ADRENALINE_MOD_ID = Identifier.of("icys-endurance", "adrenaline_boost");
     @Unique private static final Identifier EXHAUSTED_MOD_ID = Identifier.of("icys-endurance", "wind_exhaustion");
 
-    @Unique private float wind = 300f;
-    @Unique private float endurance = 1500f;
+    @Unique private float wind = 320f;
+    @Unique private float endurance = 2400f;
     @Unique private float nerves = 0f;
 
     @Unique private float cachedWeightWU = 0f;
@@ -103,10 +104,11 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
             }
         } catch (Exception ignored) {}
 
-        if (horizontalSpeed < 0.02) return 0; // Idle
-        if (horizontalSpeed < 0.14) return 1; // Walk
-        if (horizontalSpeed < 0.24) return 2; // Trot
-        if (horizontalSpeed < 0.34) return 3; // Canter
+        // Adjusted thresholds for +40% faster horses
+        if (horizontalSpeed < 0.03) return 0; // Idle
+        if (horizontalSpeed < 0.19) return 1; // Walk
+        if (horizontalSpeed < 0.33) return 2; // Trot
+        if (horizontalSpeed < 0.46) return 3; // Canter
         return 4;                             // Gallop
     }
 
@@ -114,24 +116,25 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
     public float getMaxEndurance() {
         int bond = readIcysBond();
         String horseClass = readIcysClass();
-        float base = 1400f;
-        if (horseClass.contains("draft") || horseClass.contains("work")) base = 1800f;
-        else if (horseClass.contains("war") || horseClass.contains("charger")) base = 1650f;
-        else if (horseClass.contains("race")) base = 1300f;
-        return base + (bond * 8f);
+        float base = 2400f;
+        if (horseClass.contains("draft") || horseClass.contains("work")) base = 3000f;
+        else if (horseClass.contains("war") || horseClass.contains("charger")) base = 2750f;
+        else if (horseClass.contains("race")) base = 2200f;
+        return base + (bond * 12f);
     }
 
     @Override
     public float getMaxWind() {
         int bond = readIcysBond();
         String horseClass = readIcysClass();
-        float baseMax = 280f + (bond * 1.4f);
-        if (horseClass.contains("race")) baseMax += 70f;
+        // 320 wind / 4.0 drain per sec = 80 seconds (1 min 20 sec) full gallop for a starter horse
+        float baseMax = 320f + (bond * 1.6f);
+        if (horseClass.contains("race")) baseMax += 80f;
         else if (horseClass.contains("draft")) baseMax -= 40f;
 
         float maxEnd = getMaxEndurance();
         float threshold = maxEnd * 0.65f;
-        float ceilingRatio = Math.min(1.0f, Math.max(0.20f, this.endurance / threshold));
+        float ceilingRatio = Math.min(1.0f, Math.max(0.25f, this.endurance / threshold));
         return baseMax * ceilingRatio;
     }
 
@@ -194,8 +197,8 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
         if (yHistory.size() < 20) return 1.0f;
 
         double deltaY = this.getY() - yHistory.peekFirst();
-        if (deltaY <= 2.2) return 1.0f;
-        return (float) Math.min(2.2, 1.0 + ((deltaY - 2.2) * 0.22));
+        if (deltaY <= 2.5) return 1.0f;
+        return (float) Math.min(2.2, 1.0 + ((deltaY - 2.5) * 0.20));
     }
 
     @Unique
@@ -241,13 +244,11 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
         this.adrenalineActive = this.nerves >= 65f;
 
         if (this.adrenalineActive && !this.wasAdrenalineActive) {
-            // Unmistakable panic audio cue: "IM SCARED FOR MY LIFE, RUN!"
             this.getWorld().playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_ANGRY, SoundCategory.NEUTRAL, 1.4f, 1.3f);
             this.getWorld().playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_BREATHE, SoundCategory.NEUTRAL, 1.3f, 1.45f);
         }
         this.wasAdrenalineActive = this.adrenalineActive;
 
-        // Low-bond extreme panic bucking (only at >= 95% nerves AND bond < 15)
         if (this.nerves >= 95f && bond < 15 && this.hasPassengers() && this.random.nextInt(40) == 0) {
             this.removeAllPassengers();
             this.getWorld().playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_ANGRY, SoundCategory.NEUTRAL, 1.4f, 1.1f);
@@ -258,7 +259,7 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
     private void playDiegeticFeedback(float currentMaxWind, float maxEndurance) {
         if (!(this.getWorld() instanceof ServerWorld serverWorld)) return;
 
-        // 1. Heavy panting & sweat particles when Wind is in the Red Zone (< 25%)
+        // 1. Heavy panting & sweat particles when Wind is in the Red Zone (< 25% -> after ~60s of gallop)
         if (this.wind < currentMaxWind * 0.25f && this.detectedGait >= 3) {
             if (tickCounter % 25 == 0) {
                 serverWorld.playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_BREATHE, SoundCategory.NEUTRAL, 1.1f, 0.85f);
@@ -299,32 +300,32 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
         float currentMaxWind = getMaxWind();
         float maxEndurance = getMaxEndurance();
 
-        if (this.detectedGait == 4) { // GALLOP
-            float windDrain = (0.45f * totalEffort) * (this.adrenalineActive ? 0.15f : 1.0f);
+        if (this.detectedGait == 4) { // GALLOP (0.20/tick = 4.0/sec -> 80 seconds on 320 Wind)
+            float windDrain = (0.20f * totalEffort) * (this.adrenalineActive ? 0.15f : 1.0f);
             this.wind = Math.max(0f, this.wind - windDrain);
 
-            float endDrain = 0.08f * totalEffort;
+            float endDrain = 0.045f * totalEffort;
             if (this.wind < currentMaxWind * 0.25f) endDrain *= 3.5f;
             if (this.adrenalineActive) endDrain *= 4.0f;
 
-            this.endurance = Math.max(50f, this.endurance - endDrain);
+            this.endurance = Math.max(80f, this.endurance - endDrain);
 
         } else if (this.detectedGait == 3) { // CANTER
             if (totalEffort > 1.25f) {
-                this.wind = Math.max(0f, this.wind - 0.12f * (totalEffort - 1.1f));
-                this.endurance = Math.max(50f, this.endurance - 0.03f * totalEffort);
+                this.wind = Math.max(0f, this.wind - 0.08f * (totalEffort - 1.1f));
+                this.endurance = Math.max(80f, this.endurance - 0.02f * totalEffort);
             }
         } else if (this.detectedGait == 2) { // TROT
-            this.wind = Math.min(currentMaxWind, this.wind + 0.22f);
+            this.wind = Math.min(currentMaxWind, this.wind + 0.25f);
         } else if (this.detectedGait == 1) { // WALK
-            this.wind = Math.min(currentMaxWind, this.wind + 0.45f);
-            if (tickCounter % 120 == 0) {
-                this.endurance = Math.min(maxEndurance, this.endurance + 1.0f);
+            this.wind = Math.min(currentMaxWind, this.wind + 0.50f);
+            if (tickCounter % 100 == 0) {
+                this.endurance = Math.min(maxEndurance, this.endurance + 1.5f);
             }
         } else { // IDLE
-            this.wind = Math.min(currentMaxWind, this.wind + 0.55f);
-            if (tickCounter % 40 == 0) {
-                this.endurance = Math.min(maxEndurance, this.endurance + 1.0f);
+            this.wind = Math.min(currentMaxWind, this.wind + 0.65f);
+            if (tickCounter % 35 == 0) {
+                this.endurance = Math.min(maxEndurance, this.endurance + 2.0f);
             }
         }
 
@@ -336,6 +337,12 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
 
         EntityAttributeInstance speedAttr = this.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
         if (speedAttr != null) {
+            // Permanent +40% base speed boost for all horses
+            if (!speedAttr.hasModifier(BASE_SPEED_MOD_ID)) {
+                speedAttr.addPersistentModifier(new EntityAttributeModifier(
+                        BASE_SPEED_MOD_ID, 0.40, EntityAttributeModifier.Operation.ADD_MULTIPLIED_BASE));
+            }
+
             speedAttr.removeModifier(ADRENALINE_MOD_ID);
             speedAttr.removeModifier(EXHAUSTED_MOD_ID);
 
@@ -356,13 +363,13 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
         float maxEnd = getMaxEndurance();
 
         if (stack.isOf(Items.APPLE) || stack.isOf(Items.CARROT) || stack.isOf(Items.WHEAT)) {
-            this.endurance = Math.min(maxEnd, this.endurance + 18f);
+            this.endurance = Math.min(maxEnd, this.endurance + 30f);
             this.nerves = Math.max(0f, this.nerves - 8f);
         } else if (stack.isOf(Items.GOLDEN_CARROT) || stack.isOf(Items.GOLDEN_APPLE)) {
-            this.endurance = Math.min(maxEnd, this.endurance + 75f);
+            this.endurance = Math.min(maxEnd, this.endurance + 120f);
             this.nerves = Math.max(0f, this.nerves - 20f);
         } else if (stack.isOf(Items.HAY_BLOCK)) {
-            this.endurance = Math.min(maxEnd, this.endurance + 110f);
+            this.endurance = Math.min(maxEnd, this.endurance + 180f);
         }
     }
 
