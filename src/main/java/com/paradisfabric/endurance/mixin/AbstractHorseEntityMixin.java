@@ -1,8 +1,6 @@
 package com.paradisfabric.endurance.mixin;
 
 import com.paradisfabric.endurance.HorseEnduranceData;
-import com.paradisfabric.endurance.IcysEnduranceMod;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
@@ -16,8 +14,9 @@ import net.minecraft.inventory.Inventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.Registries;
-import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.ActionResult;
@@ -55,7 +54,6 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
     @Unique private boolean wasAdrenalineActive = false;
     @Unique private int detectedGait = 0;
 
-    // Rolling 60-tick (3-second) Y-history for continuous uphill detection
     @Unique private final Deque<Double> yHistory = new ArrayDeque<>(64);
     @Unique private int tickCounter = 0;
 
@@ -242,15 +240,43 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
 
         this.adrenalineActive = this.nerves >= 65f;
 
-        if (this.adrenalineActive && !this.wasAdrenalineActive && !this.getWorld().isClient) {
-            this.getWorld().playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_ANGRY, SoundCategory.NEUTRAL, 1.3f, 1.25f);
-            this.getWorld().playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_BREATHE, SoundCategory.NEUTRAL, 1.2f, 1.4f);
+        if (this.adrenalineActive && !this.wasAdrenalineActive) {
+            // Unmistakable panic audio cue: "IM SCARED FOR MY LIFE, RUN!"
+            this.getWorld().playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_ANGRY, SoundCategory.NEUTRAL, 1.4f, 1.3f);
+            this.getWorld().playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_BREATHE, SoundCategory.NEUTRAL, 1.3f, 1.45f);
         }
         this.wasAdrenalineActive = this.adrenalineActive;
 
+        // Low-bond extreme panic bucking (only at >= 95% nerves AND bond < 15)
         if (this.nerves >= 95f && bond < 15 && this.hasPassengers() && this.random.nextInt(40) == 0) {
             this.removeAllPassengers();
             this.getWorld().playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_ANGRY, SoundCategory.NEUTRAL, 1.4f, 1.1f);
+        }
+    }
+
+    @Unique
+    private void playDiegeticFeedback(float currentMaxWind, float maxEndurance) {
+        if (!(this.getWorld() instanceof ServerWorld serverWorld)) return;
+
+        // 1. Heavy panting & sweat particles when Wind is in the Red Zone (< 25%)
+        if (this.wind < currentMaxWind * 0.25f && this.detectedGait >= 3) {
+            if (tickCounter % 25 == 0) {
+                serverWorld.playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_BREATHE, SoundCategory.NEUTRAL, 1.1f, 0.85f);
+            }
+            if (tickCounter % 5 == 0) {
+                serverWorld.spawnParticles(ParticleTypes.SPLASH, this.getX(), this.getY() + 1.1, this.getZ(), 2, 0.35, 0.2, 0.35, 0.02);
+            }
+        }
+
+        // 2. Deep fatigue puffs when Long-Term Endurance is worn down (< 35%)
+        if (this.endurance < maxEndurance * 0.35f && this.detectedGait >= 2 && tickCounter % 45 == 0) {
+            serverWorld.playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_BREATHE, SoundCategory.NEUTRAL, 0.95f, 0.65f);
+            serverWorld.spawnParticles(ParticleTypes.CLOUD, this.getX(), this.getY() + 1.3, this.getZ(), 2, 0.25, 0.1, 0.25, 0.01);
+        }
+
+        // 3. Ongoing panicked snorts while in Adrenaline surge
+        if (this.adrenalineActive && tickCounter % 35 == 0) {
+            serverWorld.playSound(null, this.getBlockPos(), SoundEvents.ENTITY_HORSE_BREATHE, SoundCategory.NEUTRAL, 1.15f, 1.35f);
         }
     }
 
@@ -306,6 +332,8 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
             this.wind = currentMaxWind;
         }
 
+        playDiegeticFeedback(currentMaxWind, maxEndurance);
+
         EntityAttributeInstance speedAttr = this.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
         if (speedAttr != null) {
             speedAttr.removeModifier(ADRENALINE_MOD_ID);
@@ -318,19 +346,6 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
                 speedAttr.addTemporaryModifier(new EntityAttributeModifier(
                         EXHAUSTED_MOD_ID, -0.35, EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
             }
-        }
-
-        if (tickCounter % 4 == 0 && this.getFirstPassenger() instanceof ServerPlayerEntity player) {
-            ServerPlayNetworking.send(player, new IcysEnduranceMod.SyncHorseStatsPayload(
-                    this.getId(),
-                    this.wind,
-                    currentMaxWind,
-                    this.endurance,
-                    maxEndurance,
-                    this.nerves,
-                    this.cachedWeightWU,
-                    this.adrenalineActive
-            ));
         }
     }
 
