@@ -15,5 +15,5 @@ public interface HorseEnduranceData {
     float getTotalWeightWU();
     float getLoadMultiplier();
     boolean isAdrenalineActive();
-    int getDetectedGait(); // 0=Idle, 1=Walk, 2=Trot, 3=Canter, 4=Gallop
+    int getDetectedGait();
 }
