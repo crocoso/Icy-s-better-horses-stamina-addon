@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "icys-endurance",
+  "version": "${version}",
+  "name": "Icy's Better Horses: Endurance",
+  "description": "Adds Wind, Long-Term Endurance, Cart/Passenger Weight, Uphill Climb Strain, and Titan Nerves/Adrenaline to Icy's Better Horses.",
+  "authors": ["ParadisDev"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.paradisfabric.endurance.IcysEnduranceMod"
+    ],
+    "client": [
+      "com.paradisfabric.endurance.IcysEnduranceClient"
+    ]
+  },
+  "mixins": [
+    "icys-endurance.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
