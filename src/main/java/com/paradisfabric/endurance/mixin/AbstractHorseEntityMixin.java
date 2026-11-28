@@ -13,7 +13,6 @@ import net.minecraft.entity.decoration.LeashKnotEntity;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.passive.AbstractHorseEntity;
 import net.minecraft.entity.passive.AnimalEntity;
-import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.particle.ParticleEffect;
@@ -32,7 +31,6 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -75,6 +73,10 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
     @Unique private boolean hadPassengers = false;
 
     @Unique private double lastX, lastZ;
+    @Unique private int stillTicks = 0;
+    @Unique private int lastIcyGear = -1;
+    @Unique private final int[] gaitHistory = new int[200];
+    @Unique private int gaitHistoryIndex = 0;
     @Unique private boolean hasLastPos = false;
     @Unique private final Deque<Double> yHistory = new ArrayDeque<>(64);
     @Unique private int tickCounter = 0;
@@ -138,20 +140,48 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
     // Gait detection
     // ------------------------------------------------------------------
 
+    /**
+     * The gait comes from Icy's gear, never from measured speed, so speed multipliers can't change it.
+     * Holding forward is turned into gear 4 on the client (IcysGearControllerMixin), so a gallop is always gear 4.
+     * The only movement check is "has the horse moved at all in the last 5 ticks", which doesn't depend on speed.
+     */
     @Unique
-    private int detectGait(double blocksPerTick) {
-        int icy = IcysEnduranceMod.readIcysGait((AbstractHorseEntity) (Object) this);
-        if (icy >= 1) return blocksPerTick < 0.03 ? 0 : icy;
+    private int detectGait() {
+        if (this.stillTicks >= 5) return 0; // standing still (stopped, or pushing into a wall)
 
-        // Fallback: thresholds were tuned for a 1.40x horse; scale them with the current speed boosts.
-        EnduranceConfig.Data c = EnduranceConfig.INSTANCE;
-        double scale = c.baseSpeedMultiplier / 1.40;
-        if (this.onRoad) scale *= currentRoadMultiplier();
-        if (blocksPerTick < 0.03 * scale) return 0; // Idle
-        if (blocksPerTick < 0.19 * scale) return 1; // Walk
-        if (blocksPerTick < 0.33 * scale) return 2; // Trot
-        if (blocksPerTick < 0.46 * scale) return 3; // Canter
-        return 4;                                   // Gallop
+        // Icy's gears: 1 walk, 2 trot, 3 canter, 4 gallop. Gear 0 is stopped or braking.
+        if (this.lastIcyGear >= 0) return this.lastIcyGear;
+
+        // Horses Icy doesn't manage: moving counts as a walk.
+        return 1;
+    }
+
+    @Unique
+    private static String gaitLabel(int gait) {
+        return switch (gait) {
+            case 1 -> "walk";
+            case 2 -> "trot";
+            case 3 -> "canter";
+            case 4 -> "gallop";
+            default -> "idle";
+        };
+    }
+
+    /** Chat readout for /adnhorse get now debug. Not a HUD: it is only printed when the command runs. */
+    @Override
+    public String getDebugInfo() {
+        int[] counts = new int[5];
+        for (int g : gaitHistory) counts[Math.max(0, Math.min(4, g))]++;
+        return String.format(
+                "§6[Horse Debug]§r\n" +
+                "§b- Icy gear (server):§r %d (-1 = not an Icy horse, 0 = stopped or braking)\n" +
+                "§b- Ticks without moving:§r %d\n" +
+                "§b- Gait now:§r %s\n" +
+                "§b- Last 10 s (ticks):§r gallop %d, canter %d, trot %d, walk %d, idle %d",
+                this.lastIcyGear,
+                this.stillTicks,
+                gaitLabel(this.detectedGait),
+                counts[4], counts[3], counts[2], counts[1], counts[0]);
     }
 
     @Unique
@@ -442,23 +472,6 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
         return baseFactor * ourTotal;
     }
 
-    /**
-     * Icy's Better Horses caps walk, trot and canter at fixed speeds (BhGears.riddenSpeed), so attribute
-     * modifiers only showed at a gallop. This runs after Icy's own hook and scales those capped gaits by our
-     * multipliers too. Gallop is left alone: Icy already scales it by the attribute, which includes ours.
-     */
-    @Inject(method = "getSaddledSpeed", at = @At("RETURN"), cancellable = true)
-    private void icysEndurance$scaleCappedGaits(PlayerEntity rider, CallbackInfoReturnable<Float> cir) {
-        int gear = IcysEnduranceMod.readIcysGait((AbstractHorseEntity) (Object) this);
-        float cap = IcysEnduranceMod.icysGearCap(gear);
-        if (cap <= 0f) return;
-        EntityAttributeInstance attr = this.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
-        if (attr == null) return;
-        float full = (float) attr.getValue();
-        float scaled = (float) (cap * ourSpeedFactor(attr));
-        cir.setReturnValue(Math.min(scaled, full));
-    }
-
     // ------------------------------------------------------------------
     // Main tick
     // ------------------------------------------------------------------
@@ -471,15 +484,15 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
         tickCounter++;
         if (tickCounter % 100 == 0) this.profile = null; // re-read bond / class / breed every 5 seconds
 
-        // Movement speed from position change (works for player-ridden horses too).
-        double blocksPerTick = 0.0;
-        if (hasLastPos) {
-            blocksPerTick = Math.hypot(this.getX() - lastX, this.getZ() - lastZ);
-            if (blocksPerTick > 5.0) blocksPerTick = 0.0; // teleport
-        }
+        // Has the horse moved at all? Any change counts, however small or large, so speed settings don't matter.
+        boolean moved = !hasLastPos || this.getX() != lastX || this.getZ() != lastZ;
+        this.stillTicks = moved ? 0 : Math.min(1000, this.stillTicks + 1);
         lastX = this.getX();
         lastZ = this.getZ();
         hasLastPos = true;
+
+        // Icy's gear (server copy, sent by the rider's client whenever the gear changes).
+        this.lastIcyGear = IcysEnduranceMod.readIcysGait((AbstractHorseEntity) (Object) this);
 
         // Icy's road check, with the same 2-second grace Icy uses so small gaps in a road don't flicker.
         if (IcysEnduranceMod.isOnIcysRoad((AbstractHorseEntity) (Object) this)) {
@@ -490,7 +503,9 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
         this.onRoad = this.roadGraceTicks > 0;
 
         this.previousGait = this.detectedGait;
-        this.detectedGait = detectGait(blocksPerTick);
+        this.detectedGait = detectGait();
+        gaitHistory[gaitHistoryIndex] = this.detectedGait;
+        gaitHistoryIndex = (gaitHistoryIndex + 1) % gaitHistory.length;
 
         if (tickCounter % 10 == 0) {
             recalculateWeight();
