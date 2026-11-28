@@ -54,7 +54,6 @@ public class IcysEnduranceMod implements ModInitializer {
     @Override
     public void onInitialize() {
         EnduranceConfig.load();
-        PayloadTypeRegistry.playS2C().register(SyncHorseStatsPayload.ID, SyncHorseStatsPayload.CODEC);
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
             LiteralArgumentBuilder<ServerCommandSource> root = CommandManager.literal("adnhorse")
