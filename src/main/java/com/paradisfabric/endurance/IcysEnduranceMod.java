@@ -47,114 +47,92 @@ public class IcysEnduranceMod implements ModInitializer {
     private static final Identifier HIGH_PRIORITY = Identifier.of(MOD_ID, "high_priority");
 
     // ------------------------------------------------------------------
-    // Reflection helpers for Icy's Better Horses (road check, gait, breed)
+    // Hooks into Icy's Better Horses 1.21.1 (verified against its source, branch 1.21.1-fab)
     // ------------------------------------------------------------------
 
-    /** Our own interface methods are merged into the horse class, so never mistake them for Icy's. */
-    private static final Set<String> OWN_METHOD_NAMES = new HashSet<>();
-    static {
-        for (Method m : HorseEnduranceData.class.getMethods()) OWN_METHOD_NAMES.add(m.getName());
-    }
-
-    /** Reads one value (a method result or a field) from a horse. */
-    @FunctionalInterface
-    private interface Accessor {
-        Object read(Object horse);
-    }
-
-    private static final Map<Class<?>, Optional<Accessor>> ROAD_ACCESSORS = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, Optional<Accessor>> GAIT_ACCESSORS = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, Optional<Accessor>> BREED_ACCESSORS = new ConcurrentHashMap<>();
-
     /**
-     * Finds a no-argument method (or, failing that, a field) on the horse whose name contains
-     * {@code keyword} and whose type passes {@code typeOk}. The result is cached per class.
+     * Icy's road check lives in icy.betterhorses.net.feature.breed.ArchetypePerks: a horse is on a road when
+     * horse.getBlockStateOn() (Yarn: getSteppingBlockState) is in Icy's block tag "icys-better-horses:horse_road".
+     * We use Icy's own TagKey object from that class; if it can't be read, the same tag id is used.
      */
-    private static Optional<Accessor> findAccessor(Class<?> cls, String keyword, Predicate<Class<?>> typeOk) {
-        for (Method m : cls.getMethods()) {
-            if (m.getParameterCount() != 0 || Modifier.isStatic(m.getModifiers())) continue;
-            if (OWN_METHOD_NAMES.contains(m.getName())) continue;
-            if (!m.getName().toLowerCase().contains(keyword)) continue;
-            if (!typeOk.test(m.getReturnType())) continue;
-            try {
-                m.setAccessible(true);
-            } catch (Exception e) {
-                continue;
-            }
-            return Optional.of(obj -> {
-                try { return m.invoke(obj); } catch (Exception e) { return null; }
-            });
-        }
-        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers())) continue;
-                String n = f.getName().toLowerCase();
-                // Skip our own mixin fields.
-                if (n.contains("detectedgait") || n.contains("previousgait") || n.contains("onroad") || n.contains("icysendurance")) continue;
-                if (!n.contains(keyword) || !typeOk.test(f.getType())) continue;
-                try {
-                    f.setAccessible(true);
-                } catch (Exception e) {
-                    continue;
-                }
-                return Optional.of(obj -> {
-                    try { return f.get(obj); } catch (Exception e) { return null; }
+    private static TagKey<Block> icysRoad = null;
+
+    @SuppressWarnings("unchecked")
+    private static TagKey<Block> loadIcysRoadTag() {
+        try {
+            Field f = Class.forName("icy.betterhorses.net.feature.breed.ArchetypePerks").getDeclaredField("ROAD");
+            f.setAccessible(true);
+            Object tag = f.get(null);
+            if (tag instanceof TagKey<?> key) return (TagKey<Block>) key;
+        } catch (Throwable ignored) {}
+        return TagKey.of(RegistryKeys.BLOCK, Identifier.of("icys-better-horses", "horse_road"));
+    }
+
+    /** Western breeds in Icy's Better Horses (HorseBreed enum entries with the WESTERN archetype). */
+    private static final Set<String> WESTERN_BREEDS = Set.of("morgan", "american_paint", "appaloosa");
+    private static final Set<String> RACE_BREEDS = Set.of("thoroughbred", "arabian", "quarter");
+    private static final Set<String> WAR_BREEDS = Set.of("friesian", "andalusian", "mustang");
+    private static final Set<String> DRAFT_BREEDS = Set.of("percheron", "clydesdale", "shire", "belgian");
+
+    /** Icy's hard speed cap for walk / trot / canter: 0.225 x {0.20, 0.45, 0.70} (BhGears.riddenSpeed). */
+    private static final float[] ICYS_GEAR_CAPS = {0.0F, 0.225F * 0.20F, 0.225F * 0.45F, 0.225F * 0.70F};
+
+    private static final Map<String, Map<Class<?>, Optional<Method>>> EXACT_METHODS = new ConcurrentHashMap<>();
+
+    /** Calls one of Icy's public no-argument IHorseData methods by its exact name, or returns null. */
+    private static Object callIcy(Object horse, String name) {
+        Optional<Method> m = EXACT_METHODS.computeIfAbsent(name, n -> new ConcurrentHashMap<>())
+                .computeIfAbsent(horse.getClass(), c -> {
+                    try {
+                        return Optional.of(c.getMethod(name));
+                    } catch (Throwable e) {
+                        return Optional.empty();
+                    }
                 });
-            }
+        if (m.isEmpty()) return null;
+        try {
+            return m.get().invoke(horse);
+        } catch (Throwable e) {
+            return null;
         }
-        return Optional.empty();
     }
 
-    /** Asks Icy's Better Horses whether this horse is on a road. False if Icy's check can't be found. */
+    /** Icy's road check: true when the horse stands on a block in Icy's horse_road tag. */
     public static boolean isOnIcysRoad(AbstractHorseEntity horse) {
-        Optional<Accessor> acc = ROAD_ACCESSORS.computeIfAbsent(horse.getClass(),
-                c -> findAccessor(c, "road", t -> t == boolean.class || t == Boolean.class));
-        if (acc.isEmpty()) return false;
-        Object res = acc.get().read(horse);
-        return res instanceof Boolean b && b;
+        if (icysRoad == null) icysRoad = loadIcysRoadTag();
+        return horse.getSteppingBlockState().isIn(icysRoad);
     }
 
-    /** Reads Icy's gait (0 Idle .. 4 Gallop), or -1 if it can't be found. */
+    /** Icy's current gear from IHorseData.bh_getGear() (1 Walk .. 4 Gallop), or -1 when Icy isn't driving the gait. */
     public static int readIcysGait(AbstractHorseEntity horse) {
-        Optional<Accessor> acc = GAIT_ACCESSORS.computeIfAbsent(horse.getClass(),
-                c -> findAccessor(c, "gait", t -> t.isEnum() || t == int.class || t == Integer.class));
-        if (acc.isEmpty()) return -1;
-        Object res = acc.get().read(horse);
-        if (res instanceof Enum<?> e) return e.ordinal();
-        if (res instanceof Number n) return n.intValue();
+        Object gear = callIcy(horse, "bh_getGear");
+        if (gear instanceof Number n && n.intValue() > 0) return Math.min(4, n.intValue());
         return -1;
     }
 
-    /** Snapshot of the Icy's data we care about. Reading it writes NBT, so callers should cache it. */
+    /** Icy's speed cap for gears 1-3, or -1 for gallop and for horses Icy doesn't manage. */
+    public static float icysGearCap(int gear) {
+        return gear >= 1 && gear <= 3 ? ICYS_GEAR_CAPS[gear] : -1f;
+    }
+
+    /** Snapshot of the Icy's data we care about. Callers should cache it. */
     public record HorseProfile(int bond, String horseClass, boolean western) {}
 
     public static HorseProfile readHorseProfile(AbstractHorseEntity horse) {
-        int bond = 0;
-        String horseClass = "standard";
-        StringBuilder breedText = new StringBuilder();
-        try {
-            NbtCompound nbt = new NbtCompound();
-            horse.writeNbt(nbt);
-            if (nbt.contains("Bond")) bond = nbt.getInt("Bond");
-            else if (nbt.contains("bond")) bond = nbt.getInt("bond");
-            if (nbt.contains("HorseClass")) horseClass = nbt.getString("HorseClass").toLowerCase();
-            else if (nbt.contains("Class")) horseClass = nbt.getString("Class").toLowerCase();
-            for (String key : nbt.getKeys()) {
-                String k = key.toLowerCase();
-                if ((k.contains("breed") || k.contains("class")) && nbt.getType(key) == NbtElement.STRING_TYPE) {
-                    breedText.append(nbt.getString(key).toLowerCase()).append(' ');
-                }
-            }
-        } catch (Exception ignored) {}
-
-        Optional<Accessor> acc = BREED_ACCESSORS.computeIfAbsent(horse.getClass(),
-                c -> findAccessor(c, "breed", t -> t.isEnum() || t == String.class));
-        if (acc.isPresent()) {
-            Object res = acc.get().read(horse);
-            if (res != null) breedText.append(res.toString().toLowerCase());
+        // Icy's IHorseData: bh_getBond() and bh_getBreed() (a HorseBreed enum).
+        Object bondObj = callIcy(horse, "bh_getBond");
+        Object breedObj = callIcy(horse, "bh_getBreed");
+        if (bondObj instanceof Number bondNum && breedObj instanceof Enum<?> breedEnum) {
+            String breed = breedEnum.name().toLowerCase();
+            String horseClass = WESTERN_BREEDS.contains(breed) ? "western"
+                    : RACE_BREEDS.contains(breed) ? "race"
+                    : WAR_BREEDS.contains(breed) ? "war"
+                    : DRAFT_BREEDS.contains(breed) ? "draft"
+                    : "standard";
+            return new HorseProfile(bondNum.intValue(), horseClass, WESTERN_BREEDS.contains(breed));
         }
-        boolean western = breedText.toString().contains("western") || horseClass.contains("western");
-        return new HorseProfile(bond, horseClass, western);
+        // Horses Icy doesn't manage (llamas, camels, vanilla horses without Icy's data).
+        return new HorseProfile(0, "standard", false);
     }
 
     /** Weight of everything inside a wagon's inventory, counted per item. */
