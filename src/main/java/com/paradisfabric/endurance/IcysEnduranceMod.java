@@ -103,10 +103,10 @@ public class IcysEnduranceMod implements ModInitializer {
         return horse.getSteppingBlockState().isIn(icysRoad);
     }
 
-    /** Icy's current gear from IHorseData.bh_getGear() (1 Walk .. 4 Gallop), or -1 when Icy isn't driving the gait. */
+    /** Icy's current gear from IHorseData.bh_getGear() (0 stopped, 1 Walk .. 4 Gallop), or -1 for horses Icy doesn't manage. */
     public static int readIcysGait(AbstractHorseEntity horse) {
         Object gear = callIcy(horse, "bh_getGear");
-        if (gear instanceof Number n && n.intValue() > 0) return Math.min(4, n.intValue());
+        if (gear instanceof Number n) return Math.max(0, Math.min(4, n.intValue()));
         return -1;
     }
 
@@ -271,6 +271,7 @@ public class IcysEnduranceMod implements ModInitializer {
                                     .then(CommandManager.literal("recovery").executes(ctx -> sendNow(ctx.getSource(), "recovery")))
                                     .then(CommandManager.literal("adrenaline").executes(ctx -> sendNow(ctx.getSource(), "adrenaline")))
                                     .then(CommandManager.literal("all").executes(ctx -> sendNow(ctx.getSource(), "all")))
+                                    .then(CommandManager.literal("debug").executes(ctx -> sendNow(ctx.getSource(), "debug")))
                             )
                     )
                     .then(CommandManager.literal("set")
@@ -327,6 +328,7 @@ public class IcysEnduranceMod implements ModInitializer {
             case "road" -> "§b[Now] On road:§r " + (data.isOnRoad() ? "yes" : "no");
             case "recovery" -> String.format("§b[Now] Idle recovery multiplier:§r %.2fx", data.getRecoveryMultiplier());
             case "adrenaline" -> "§b[Now] Adrenaline:§r " + (data.isAdrenalineActive() ? "§cACTIVE" : "§7Inactive");
+            case "debug" -> data.getDebugInfo();
             case "all" -> String.format(
                     "§6[Horse Now]§r\n" +
                     "§b- Wind:§r %.1f / %.1f\n" +
