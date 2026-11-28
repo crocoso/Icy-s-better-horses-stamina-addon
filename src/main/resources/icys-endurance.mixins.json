@@ -3,7 +3,8 @@
   "package": "com.paradisfabric.endurance.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "AbstractHorseEntityMixin"
+    "AbstractHorseEntityMixin",
+    "MobEntityMixin"
   ],
   "injectors": {
     "defaultRequire": 1
