@@ -13,6 +13,7 @@ import net.minecraft.entity.decoration.LeashKnotEntity;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.passive.AbstractHorseEntity;
 import net.minecraft.entity.passive.AnimalEntity;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.particle.ParticleEffect;
@@ -31,12 +32,13 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 
-@Mixin(AbstractHorseEntity.class)
+@Mixin(value = AbstractHorseEntity.class, priority = 1500)
 public abstract class AbstractHorseEntityMixin extends AnimalEntity implements HorseEnduranceData {
 
     @Unique private static final Identifier BASE_SPEED_MOD_ID = Identifier.of("icys-endurance", "base_speed_boost");
@@ -63,6 +65,7 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
     @Unique private boolean adrenalineActive = false;
     @Unique private boolean wasAdrenalineActive = false;
     @Unique private boolean onRoad = false;
+    @Unique private int roadGraceTicks = 0;
     @Unique private float recoveryMultiplier = 1.0f;
     @Unique private int detectedGait = 0;
     @Unique private int previousGait = 0;
@@ -138,7 +141,7 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
     @Unique
     private int detectGait(double blocksPerTick) {
         int icy = IcysEnduranceMod.readIcysGait((AbstractHorseEntity) (Object) this);
-        if (icy >= 0) return Math.min(4, icy);
+        if (icy >= 1) return blocksPerTick < 0.03 ? 0 : icy;
 
         // Fallback: thresholds were tuned for a 1.40x horse; scale them with the current speed boosts.
         EnduranceConfig.Data c = EnduranceConfig.INSTANCE;
@@ -418,6 +421,44 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
         setModifier(attr, EXHAUSTED_MOD_ID, exhausted ? c.exhaustedSpeedPenalty : 0.0, EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
+    /**
+     * How much our own speed modifiers (base, road, well-fed, load, adrenaline, exhaustion) multiply the
+     * movement speed attribute. Read from the attribute itself, so it is correct on the client too.
+     */
+    @Unique
+    private static double ourSpeedFactor(EntityAttributeInstance attr) {
+        double sumBase = 0.0, ourBase = 0.0, ourTotal = 1.0;
+        for (EntityAttributeModifier m : attr.getModifiers()) {
+            boolean ours = m.id().getNamespace().equals("icys-endurance");
+            if (m.operation() == EntityAttributeModifier.Operation.ADD_MULTIPLIED_BASE) {
+                sumBase += m.value();
+                if (ours) ourBase += m.value();
+            } else if (ours && m.operation() == EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL) {
+                ourTotal *= 1.0 + m.value();
+            }
+        }
+        double without = 1.0 + sumBase - ourBase;
+        double baseFactor = without > 0.01 ? (1.0 + sumBase) / without : 1.0;
+        return baseFactor * ourTotal;
+    }
+
+    /**
+     * Icy's Better Horses caps walk, trot and canter at fixed speeds (BhGears.riddenSpeed), so attribute
+     * modifiers only showed at a gallop. This runs after Icy's own hook and scales those capped gaits by our
+     * multipliers too. Gallop is left alone: Icy already scales it by the attribute, which includes ours.
+     */
+    @Inject(method = "getSaddledSpeed", at = @At("RETURN"), cancellable = true)
+    private void icysEndurance$scaleCappedGaits(PlayerEntity rider, CallbackInfoReturnable<Float> cir) {
+        int gear = IcysEnduranceMod.readIcysGait((AbstractHorseEntity) (Object) this);
+        float cap = IcysEnduranceMod.icysGearCap(gear);
+        if (cap <= 0f) return;
+        EntityAttributeInstance attr = this.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
+        if (attr == null) return;
+        float full = (float) attr.getValue();
+        float scaled = (float) (cap * ourSpeedFactor(attr));
+        cir.setReturnValue(Math.min(scaled, full));
+    }
+
     // ------------------------------------------------------------------
     // Main tick
     // ------------------------------------------------------------------
@@ -440,9 +481,13 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
         lastZ = this.getZ();
         hasLastPos = true;
 
-        if (tickCounter % 5 == 0) {
-            this.onRoad = IcysEnduranceMod.isOnIcysRoad((AbstractHorseEntity) (Object) this);
+        // Icy's road check, with the same 2-second grace Icy uses so small gaps in a road don't flicker.
+        if (IcysEnduranceMod.isOnIcysRoad((AbstractHorseEntity) (Object) this)) {
+            this.roadGraceTicks = 40;
+        } else if (this.roadGraceTicks > 0) {
+            this.roadGraceTicks--;
         }
+        this.onRoad = this.roadGraceTicks > 0;
 
         this.previousGait = this.detectedGait;
         this.detectedGait = detectGait(blocksPerTick);
