@@ -24,52 +24,7 @@ import java.util.function.Consumer;
 
 public class IcysEnduranceMod implements ModInitializer {
     public static final String MOD_ID = "icys-endurance";
-
-    public record SyncHorseStatsPayload(
-            int entityId,
-            float wind,
-            float maxWind,
-            float endurance,
-            float maxEndurance,
-            float nerves,
-            float weightWU,
-            boolean adrenaline
-    ) implements CustomPayload {
-        public static final Id<SyncHorseStatsPayload> ID = new Id<>(Identifier.of(MOD_ID, "sync_stats"));
-        public static final PacketCodec<RegistryByteBuf, SyncHorseStatsPayload> CODEC = new PacketCodec<>() {
-            @Override
-            public SyncHorseStatsPayload decode(RegistryByteBuf buf) {
-                return new SyncHorseStatsPayload(
-                        buf.readVarInt(),
-                        buf.readFloat(),
-                        buf.readFloat(),
-                        buf.readFloat(),
-                        buf.readFloat(),
-                        buf.readFloat(),
-                        buf.readFloat(),
-                        buf.readBoolean()
-                );
-            }
-
-            @Override
-            public void encode(RegistryByteBuf buf, SyncHorseStatsPayload payload) {
-                buf.writeVarInt(payload.entityId());
-                buf.writeFloat(payload.wind());
-                buf.writeFloat(payload.maxWind());
-                buf.writeFloat(payload.endurance());
-                buf.writeFloat(payload.maxEndurance());
-                buf.writeFloat(payload.nerves());
-                buf.writeFloat(payload.weightWU());
-                buf.writeBoolean(payload.adrenaline());
-            }
-        };
-
-        @Override
-        public Id<? extends CustomPayload> getId() {
-            return ID;
-        }
-    }
-
+    
     private static AbstractHorseEntity findTargetHorse(ServerCommandSource source) {
         Entity srcEntity = source.getEntity();
         if (srcEntity instanceof ServerPlayerEntity player) {
