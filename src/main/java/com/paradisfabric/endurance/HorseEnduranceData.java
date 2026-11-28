@@ -25,4 +25,7 @@ public interface HorseEnduranceData {
     boolean isOnRoad();
     float getRecoveryMultiplier();
     int getDetectedGait();
+
+    /** Multi-line chat readout for /adnhorse get now debug (printed only when the command runs). */
+    String getDebugInfo();
 }
