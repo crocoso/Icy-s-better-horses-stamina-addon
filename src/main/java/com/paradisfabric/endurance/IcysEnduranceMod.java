@@ -115,6 +115,26 @@ public class IcysEnduranceMod implements ModInitializer {
         return gear >= 1 && gear <= 3 ? ICYS_GEAR_CAPS[gear] : -1f;
     }
 
+        /**
+     * How much our own speed modifiers (base, road, well-fed, load, adrenaline, exhaustion) multiply the
+     * movement speed attribute. Read from the attribute itself, so it is correct on the client too.
+     */
+    public static double ourSpeedFactor(net.minecraft.entity.attribute.EntityAttributeInstance attr) {
+        double sumBase = 0.0, ourBase = 0.0, ourTotal = 1.0;
+        for (net.minecraft.entity.attribute.EntityAttributeModifier m : attr.getModifiers()) {
+            boolean ours = m.id().getNamespace().equals("icys-endurance");
+            if (m.operation() == net.minecraft.entity.attribute.EntityAttributeModifier.Operation.ADD_MULTIPLIED_BASE) {
+                sumBase += m.value();
+                if (ours) ourBase += m.value();
+            } else if (ours && m.operation() == net.minecraft.entity.attribute.EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL) {
+                ourTotal *= 1.0 + m.value();
+            }
+        }
+        double without = 1.0 + sumBase - ourBase;
+        double baseFactor = without > 0.01 ? (1.0 + sumBase) / without : 1.0;
+        return baseFactor * ourTotal;
+    }
+
     /** Snapshot of the Icy's data we care about. Callers should cache it. */
     public record HorseProfile(int bond, String horseClass, boolean western) {}
 
