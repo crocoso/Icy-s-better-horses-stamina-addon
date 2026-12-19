@@ -323,7 +323,7 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
             }
         }
         float hayMult = hay >= needed ? c.hayBaleStockedMultiplier : (hay > 0 ? c.hayBaleFewMultiplier : 1.0f);
-        float hitchMult = (this.isLeashed() && this.getLeashHolder() instanceof LeashKnotEntity) ? c.hitchedMultiplier : 1.0f;
+        float hitchMult = (this.isLeashed() && this.getHoldingEntity() instanceof LeashKnotEntity) ? c.hitchedMultiplier : 1.0f;
         this.recoveryMultiplier = hayMult * hitchMult;
     }
 

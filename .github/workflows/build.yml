@@ -2,7 +2,7 @@ name: Build Fabric Mod
 
 on:
   push:
-    branches: [ main, master, port/1.20.1-fabric ]
+    branches: [ main, master, 1.20.1-fabric, port/1.20.1-fabric ]
   pull_request:
   workflow_dispatch:
 
