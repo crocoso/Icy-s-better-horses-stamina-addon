@@ -38,16 +38,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class IcysEnduranceMod implements ModInitializer {
     public static final String MOD_ID = "icys-endurance";
 
     /** Fabric event phase that runs before the default phase, so feeding is handled before Icy's interaction. */
-    private static final Identifier HIGH_PRIORITY = Identifier.of(MOD_ID, "high_priority");
+    private static final Identifier HIGH_PRIORITY = new Identifier(MOD_ID, "high_priority");
 
     // ------------------------------------------------------------------
-    // Hooks into Icy's Better Horses 1.21.1 (verified against its source, branch 1.21.1-fab)
+    // Hooks into Icy's Better Horses 1.20.1 (verified against its source, branch 1.20.1-fab, v2.5.0)
     // ------------------------------------------------------------------
 
     /**
@@ -65,7 +67,7 @@ public class IcysEnduranceMod implements ModInitializer {
             Object tag = f.get(null);
             if (tag instanceof TagKey<?> key) return (TagKey<Block>) key;
         } catch (Throwable ignored) {}
-        return TagKey.of(RegistryKeys.BLOCK, Identifier.of("icys-better-horses", "horse_road"));
+        return TagKey.of(RegistryKeys.BLOCK, new Identifier("icys-better-horses", "horse_road"));
     }
 
     /** Western breeds in Icy's Better Horses (HorseBreed enum entries with the WESTERN archetype). */
@@ -115,19 +117,35 @@ public class IcysEnduranceMod implements ModInitializer {
         return gear >= 1 && gear <= 3 ? ICYS_GEAR_CAPS[gear] : -1f;
     }
 
-        /**
+    /**
+     * 1.20.1 attribute modifiers are keyed by UUID (1.21 uses Identifiers). The client only receives the UUID
+     * (the name is not synced), so our modifiers are recognised by these fixed UUIDs, derived from their old ids.
+     */
+    public static UUID speedModifierId(String name) {
+        return UUID.nameUUIDFromBytes((MOD_ID + ":" + name).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static final Set<UUID> OUR_SPEED_MODIFIERS = Set.of(
+            speedModifierId("base_speed_boost"),
+            speedModifierId("road_speed_boost"),
+            speedModifierId("well_fed_boost"),
+            speedModifierId("load_penalty"),
+            speedModifierId("adrenaline_boost"),
+            speedModifierId("wind_exhaustion"));
+
+    /**
      * How much our own speed modifiers (base, road, well-fed, load, adrenaline, exhaustion) multiply the
      * movement speed attribute. Read from the attribute itself, so it is correct on the client too.
      */
     public static double ourSpeedFactor(net.minecraft.entity.attribute.EntityAttributeInstance attr) {
         double sumBase = 0.0, ourBase = 0.0, ourTotal = 1.0;
         for (net.minecraft.entity.attribute.EntityAttributeModifier m : attr.getModifiers()) {
-            boolean ours = m.id().getNamespace().equals("icys-endurance");
-            if (m.operation() == net.minecraft.entity.attribute.EntityAttributeModifier.Operation.ADD_MULTIPLIED_BASE) {
-                sumBase += m.value();
-                if (ours) ourBase += m.value();
-            } else if (ours && m.operation() == net.minecraft.entity.attribute.EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL) {
-                ourTotal *= 1.0 + m.value();
+            boolean ours = OUR_SPEED_MODIFIERS.contains(m.getId());
+            if (m.getOperation() == net.minecraft.entity.attribute.EntityAttributeModifier.Operation.MULTIPLY_BASE) {
+                sumBase += m.getValue();
+                if (ours) ourBase += m.getValue();
+            } else if (ours && m.getOperation() == net.minecraft.entity.attribute.EntityAttributeModifier.Operation.MULTIPLY_TOTAL) {
+                ourTotal *= 1.0 + m.getValue();
             }
         }
         double without = 1.0 + sumBase - ourBase;
@@ -221,7 +239,7 @@ public class IcysEnduranceMod implements ModInitializer {
         }
 
         world.playSound(null, horse.getBlockPos(), SoundEvents.ENTITY_HORSE_EAT, SoundCategory.NEUTRAL, 0.8f, 1.0f);
-        stack.decrementUnlessCreative(1, player);
+        if (!player.getAbilities().creativeMode) stack.decrement(1);
         return ActionResult.SUCCESS;
     }
 

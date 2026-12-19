@@ -1,6 +1,6 @@
 # Icy's Better Horses: Endurance (v1.0.1)
 
-Fabric 1.21.1 addon for Icy's Better Horses. Adds Wind (short-term breath), Endurance (long-term fatigue), hidden Fullness, per-item wagon weight, road speed and camp recovery.
+Fabric 1.20.1 addon for Icy's Better Horses. Adds Wind (short-term breath), Endurance (long-term fatigue), hidden Fullness, per-item wagon weight, road speed and camp recovery.
 
 **No HUD.** All feedback is in the world: breath puffs, sweat, coat mist, snorts and hoof stomps. Random idle horse sounds are muted, so every sound means something.
 
