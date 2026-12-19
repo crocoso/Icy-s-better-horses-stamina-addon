@@ -35,16 +35,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.UUID;
 
 @Mixin(value = AbstractHorseEntity.class, priority = 1500)
 public abstract class AbstractHorseEntityMixin extends AnimalEntity implements HorseEnduranceData {
 
-    @Unique private static final Identifier BASE_SPEED_MOD_ID = Identifier.of("icys-endurance", "base_speed_boost");
-    @Unique private static final Identifier ROAD_SPEED_MOD_ID = Identifier.of("icys-endurance", "road_speed_boost");
-    @Unique private static final Identifier WELL_FED_MOD_ID = Identifier.of("icys-endurance", "well_fed_boost");
-    @Unique private static final Identifier LOAD_MOD_ID = Identifier.of("icys-endurance", "load_penalty");
-    @Unique private static final Identifier ADRENALINE_MOD_ID = Identifier.of("icys-endurance", "adrenaline_boost");
-    @Unique private static final Identifier EXHAUSTED_MOD_ID = Identifier.of("icys-endurance", "wind_exhaustion");
+    @Unique private static final UUID BASE_SPEED_MOD_ID = IcysEnduranceMod.speedModifierId("base_speed_boost");
+    @Unique private static final UUID ROAD_SPEED_MOD_ID = IcysEnduranceMod.speedModifierId("road_speed_boost");
+    @Unique private static final UUID WELL_FED_MOD_ID = IcysEnduranceMod.speedModifierId("well_fed_boost");
+    @Unique private static final UUID LOAD_MOD_ID = IcysEnduranceMod.speedModifierId("load_penalty");
+    @Unique private static final UUID ADRENALINE_MOD_ID = IcysEnduranceMod.speedModifierId("adrenaline_boost");
+    @Unique private static final UUID EXHAUSTED_MOD_ID = IcysEnduranceMod.speedModifierId("wind_exhaustion");
 
     // Persistent state
     @Unique private float wind = 320f;
@@ -322,7 +323,7 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
             }
         }
         float hayMult = hay >= needed ? c.hayBaleStockedMultiplier : (hay > 0 ? c.hayBaleFewMultiplier : 1.0f);
-        float hitchMult = (this.isLeashed() && this.getLeashHolder() instanceof LeashKnotEntity) ? c.hitchedMultiplier : 1.0f;
+        float hitchMult = (this.isLeashed() && this.getHoldingEntity() instanceof LeashKnotEntity) ? c.hitchedMultiplier : 1.0f;
         this.recoveryMultiplier = hayMult * hitchMult;
     }
 
@@ -422,15 +423,15 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
     // ------------------------------------------------------------------
 
     @Unique
-    private static void setModifier(EntityAttributeInstance attr, Identifier id, double value, EntityAttributeModifier.Operation op) {
+    private static void setModifier(EntityAttributeInstance attr, UUID id, double value, EntityAttributeModifier.Operation op) {
         EntityAttributeModifier current = attr.getModifier(id);
         if (value == 0.0) {
             if (current != null) attr.removeModifier(id);
             return;
         }
-        if (current != null && current.value() == value) return;
+        if (current != null && current.getValue() == value) return;
         if (current != null) attr.removeModifier(id);
-        attr.addTemporaryModifier(new EntityAttributeModifier(id, value, op));
+        attr.addTemporaryModifier(new EntityAttributeModifier(id, IcysEnduranceMod.MOD_ID + " speed", value, op));
     }
 
     @Unique
@@ -439,37 +440,16 @@ public abstract class AbstractHorseEntityMixin extends AnimalEntity implements H
         EntityAttributeInstance attr = this.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
         if (attr == null) return;
 
-        setModifier(attr, BASE_SPEED_MOD_ID, c.baseSpeedMultiplier - 1.0, EntityAttributeModifier.Operation.ADD_MULTIPLIED_BASE);
-        setModifier(attr, ROAD_SPEED_MOD_ID, this.onRoad ? currentRoadMultiplier() - 1.0 : 0.0, EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
-        setModifier(attr, WELL_FED_MOD_ID, wellFed ? c.wellFedSpeedBonus : 0.0, EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        setModifier(attr, BASE_SPEED_MOD_ID, c.baseSpeedMultiplier - 1.0, EntityAttributeModifier.Operation.MULTIPLY_BASE);
+        setModifier(attr, ROAD_SPEED_MOD_ID, this.onRoad ? currentRoadMultiplier() - 1.0 : 0.0, EntityAttributeModifier.Operation.MULTIPLY_TOTAL);
+        setModifier(attr, WELL_FED_MOD_ID, wellFed ? c.wellFedSpeedBonus : 0.0, EntityAttributeModifier.Operation.MULTIPLY_TOTAL);
 
         double loadPenalty = Math.min(c.maxLoadSpeedPenalty, (this.cachedLoadMult - 1.0) * c.loadSpeedPenaltyPerLoad);
-        setModifier(attr, LOAD_MOD_ID, -Math.max(0.0, loadPenalty), EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        setModifier(attr, LOAD_MOD_ID, -Math.max(0.0, loadPenalty), EntityAttributeModifier.Operation.MULTIPLY_TOTAL);
 
         boolean exhausted = !this.adrenalineActive && (this.blownPulseTicks > 0 || (this.wind <= 1.0f && this.detectedGait >= 4));
-        setModifier(attr, ADRENALINE_MOD_ID, this.adrenalineActive ? c.adrenalineSpeedBonus : 0.0, EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
-        setModifier(attr, EXHAUSTED_MOD_ID, exhausted ? c.exhaustedSpeedPenalty : 0.0, EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
-    }
-
-    /**
-     * How much our own speed modifiers (base, road, well-fed, load, adrenaline, exhaustion) multiply the
-     * movement speed attribute. Read from the attribute itself, so it is correct on the client too.
-     */
-    @Unique
-    private static double ourSpeedFactor(EntityAttributeInstance attr) {
-        double sumBase = 0.0, ourBase = 0.0, ourTotal = 1.0;
-        for (EntityAttributeModifier m : attr.getModifiers()) {
-            boolean ours = m.id().getNamespace().equals("icys-endurance");
-            if (m.operation() == EntityAttributeModifier.Operation.ADD_MULTIPLIED_BASE) {
-                sumBase += m.value();
-                if (ours) ourBase += m.value();
-            } else if (ours && m.operation() == EntityAttributeModifier.Operation.ADD_MULTIPLIED_TOTAL) {
-                ourTotal *= 1.0 + m.value();
-            }
-        }
-        double without = 1.0 + sumBase - ourBase;
-        double baseFactor = without > 0.01 ? (1.0 + sumBase) / without : 1.0;
-        return baseFactor * ourTotal;
+        setModifier(attr, ADRENALINE_MOD_ID, this.adrenalineActive ? c.adrenalineSpeedBonus : 0.0, EntityAttributeModifier.Operation.MULTIPLY_TOTAL);
+        setModifier(attr, EXHAUSTED_MOD_ID, exhausted ? c.exhaustedSpeedPenalty : 0.0, EntityAttributeModifier.Operation.MULTIPLY_TOTAL);
     }
 
     // ------------------------------------------------------------------

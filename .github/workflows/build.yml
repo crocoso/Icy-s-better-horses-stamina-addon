@@ -2,7 +2,8 @@ name: Build Fabric Mod
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, 1.20.1-fabric, port/1.20.1-fabric ]
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -24,5 +25,5 @@ jobs:
       - name: Upload Mod JAR
         uses: actions/upload-artifact@v4
         with:
-          name: icys-endurance-1.21.1
+          name: icys-endurance-1.20.1
           path: build/libs/*.jar
